@@ -164,4 +164,65 @@ describe('useWebSocket', () => {
 
     consoleSpy.mockRestore()
   })
+
+  describe('connection', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const close = (code: number) => mockWebSocketInstance!.onclose!({ code } as CloseEvent)
+
+    it('stays open when the callbacks change', () => {
+      const { rerender } = renderHook(({ onMessage }) => useWebSocket({ onMessage }), { initialProps: { onMessage: vi.fn() } })
+      vi.advanceTimersByTime(100)
+
+      const onMessage = vi.fn()
+      rerender({ onMessage })
+      vi.advanceTimersByTime(1000)
+
+      expect(mockWebSocketConstructor).toHaveBeenCalledTimes(1)
+      expect(mockWebSocketInstance!.close).not.toHaveBeenCalled()
+      mockWebSocketInstance!.onmessage!({ data: '{"type":"message_deleted"}' } as MessageEvent)
+      expect(onMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('never stops reconnecting', () => {
+      renderHook(() => useWebSocket())
+      vi.advanceTimersByTime(100)
+
+      for (let i = 1; i <= 20; i++) {
+        expect(mockWebSocketConstructor).toHaveBeenCalledTimes(i)
+        close(i % 2 === 0 ? 1001 : 1006)
+        vi.advanceTimersByTime(30 * 1000)
+      }
+    })
+
+    it('reconnects right away when the browser is back online', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.99)
+      renderHook(() => useWebSocket())
+      vi.advanceTimersByTime(100)
+      close(1006)
+
+      window.dispatchEvent(new Event('online'))
+
+      expect(mockWebSocketConstructor).toHaveBeenCalledTimes(2)
+      vi.mocked(Math.random).mockRestore()
+    })
+
+    it('does not reconnect after unmount', () => {
+      const { unmount } = renderHook(() => useWebSocket())
+      vi.advanceTimersByTime(100)
+
+      unmount()
+
+      expect(mockWebSocketInstance!.close).toHaveBeenCalledTimes(1)
+      expect(mockWebSocketInstance!.onclose).toBeNull()
+      vi.advanceTimersByTime(60 * 1000)
+      expect(mockWebSocketConstructor).toHaveBeenCalledTimes(1)
+    })
+  })
 })

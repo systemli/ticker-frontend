@@ -21,20 +21,26 @@ export const useMessages = () => {
   const { ticker, isOffline, setIsOffline } = useTicker()
   const wasOfflineRef = useRef(isOffline)
 
+  const refetchMessages = useCallback(() => {
+    void queryClient.refetchQueries({ queryKey: MESSAGES_QUERY_KEY })
+  }, [queryClient])
+
   // When coming back online, refetch messages to fill any gaps
   useEffect(() => {
     if (wasOfflineRef.current && !isOffline) {
       // We just came back online - refetch to fill any gaps
-      queryClient.refetchQueries({ queryKey: MESSAGES_QUERY_KEY })
+      refetchMessages()
     }
     wasOfflineRef.current = isOffline
-  }, [isOffline, queryClient])
+  }, [isOffline, refetchMessages])
 
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isError, error } = useInfiniteQuery({
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isFetched, isFetching, isLoading, isError, isFetchNextPageError, error } = useInfiniteQuery({
     queryKey: MESSAGES_QUERY_KEY,
     queryFn: async ({ pageParam }: { pageParam?: MessagesPageParam }) => {
       try {
-        return await getTimeline(pageParam || {})
+        const timeline = await getTimeline(pageParam || {})
+        setIsOffline(false)
+        return timeline
       } catch (err) {
         if (err instanceof TypeError) {
           setIsOffline(true)
@@ -54,6 +60,9 @@ export const useMessages = () => {
     },
     initialPageParam: undefined,
     enabled: !!ticker, // Only fetch when ticker is available
+    refetchOnMount: 'always', // Restored messages may be outdated
+    refetchOnWindowFocus: 'always', // Phones suspend the connection in the background
+    refetchInterval: query => (query.state.status === 'error' ? 30 * 1000 : false),
   })
 
   // Memoized messages array from all pages
@@ -122,10 +131,16 @@ export const useMessages = () => {
 
   // WebSocket integration for real-time updates
   useWebSocket({
-    enabled: !!ticker,
+    // A request that started before the connection was open may miss messages. Waiting for the
+    // first one ensures that the refetch below starts a new request.
+    enabled: !!ticker && isFetched,
+    onOpen: refetchMessages,
     onMessage: (wsMessage: WebSocketMessage) => {
       // Only handle messages for the current ticker
       if (wsMessage.tickerId !== ticker?.id) return
+
+      // The response of a running request may lack this change and would overwrite it
+      const mayBeOverwritten = queryClient.isFetching({ queryKey: MESSAGES_QUERY_KEY }) > 0
 
       switch (wsMessage.type) {
         case 'message_created':
@@ -140,6 +155,10 @@ export const useMessages = () => {
           console.warn('Received unknown WebSocket message type:', exhaustiveCheck)
         }
       }
+
+      if (mayBeOverwritten) {
+        refetchMessages()
+      }
     },
   })
 
@@ -147,9 +166,11 @@ export const useMessages = () => {
     messages,
     fetchNextPage, // Load older messages
     hasNextPage,
+    isFetching,
     isFetchingNextPage,
     isLoading,
     isError,
+    isFetchNextPageError,
     error,
   }
 }

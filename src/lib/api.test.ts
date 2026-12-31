@@ -53,6 +53,14 @@ describe('api', function () {
     expect(fetchMock).toHaveBeenCalledWith('/api/timeline?before=1')
   })
 
+  test('rejects errors with status code 200 and invalid JSON', async function () {
+    fetchMock.mockResponseOnce('{"status":"error","error":{"code":1000,"message":"ticker not found"}}')
+    await expect(getTimeline({})).rejects.toThrow('ticker not found')
+
+    fetchMock.mockResponseOnce('<html></html>')
+    await expect(getTimeline({})).rejects.toThrow()
+  })
+
   test('mediaUrl', function () {
     // ApiUrl is the relative default in tests, so the URL passes through.
     expect(mediaUrl('/api/media/uuid.jpg')).toEqual('/api/media/uuid.jpg')

@@ -11,6 +11,9 @@ export function TickerProvider({ children }: Readonly<{ children: ReactNode }>):
     queryKey: ['init'],
     queryFn: getInit,
     staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnMount: 'always', // The restored ticker may be outdated
+    // Browsers do not always report when a connection is back
+    refetchInterval: query => (query.state.error instanceof TypeError ? 30 * 1000 : false),
   })
 
   const ticker = data?.data.ticker ?? null
@@ -19,7 +22,7 @@ export function TickerProvider({ children }: Readonly<{ children: ReactNode }>):
   // Detect offline via network errors (TypeError indicates network failure)
   const networkOffline = isError && error instanceof TypeError
   const isOffline = browserOffline || networkOffline
-  const hasError = isError && !networkOffline
+  const hasError = isError && !networkOffline && !data
 
   // Listen to browser online/offline events
   useEffect(() => {

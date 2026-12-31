@@ -8,18 +8,19 @@ import useTicker from './useTicker'
 
 const MessageList: FC = () => {
   const { t } = useTranslation()
-  const { messages, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isError, error } = useMessages()
+  const { messages, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isLoading, isError, isFetchNextPageError, error } = useMessages()
   const { isOffline } = useTicker()
 
   const loadMoreSpinnerRef = useRef<HTMLDivElement>(null)
 
   const fetchOlderMessagesCallback = useCallback(
     (entries: IntersectionObserverEntry[]) => {
-      if (entries[0].isIntersecting && hasNextPage && !isFetchingNextPage && !isOffline) {
+      // Loading older messages would cancel a running refetch of the newest ones
+      if (entries[0].isIntersecting && hasNextPage && !isFetching && !isFetchNextPageError && !isOffline) {
         fetchNextPage()
       }
     },
-    [fetchNextPage, hasNextPage, isFetchingNextPage, isOffline]
+    [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, isOffline]
   )
 
   // Intersection Observer for loading older messages
@@ -47,7 +48,7 @@ const MessageList: FC = () => {
     return <Loader content={t('loading')} />
   }
 
-  if (isError) {
+  if (isError && messages.length === 0) {
     return <div className="p-4 text-red-600 dark:text-red-400">{t('errorLoading', { message: error?.message || t('unknownError') })}</div>
   }
 
@@ -60,7 +61,15 @@ const MessageList: FC = () => {
       {messages.map(message => (
         <Message key={message.id} message={message} />
       ))}
-      {hasNextPage && (
+      {isFetchNextPageError && !isFetchingNextPage && (
+        <div className="py-4 text-center text-red-600 dark:text-red-400">
+          <p>{t('errorLoading', { message: error?.message || t('unknownError') })}</p>
+          <button className="mt-2 underline" onClick={() => fetchNextPage()}>
+            {t('reload')}
+          </button>
+        </div>
+      )}
+      {hasNextPage && !isFetchNextPageError && (
         <div ref={loadMoreSpinnerRef} className="py-4 text-center">
           {isFetchingNextPage ? <Loader content={t('loadingMore')} /> : <span className="text-gray-500 dark:text-gray-400">{t('loading')}</span>}
         </div>
