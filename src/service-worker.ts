@@ -6,7 +6,7 @@ import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching'
 declare let self: ServiceWorkerGlobalScope
 
 // Take control immediately
-self.skipWaiting()
+void self.skipWaiting()
 clientsClaim()
 
 // Clean up old caches
