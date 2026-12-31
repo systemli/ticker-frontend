@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, vi } from 'vitest'
 import * as api from '../lib/api'
 import MessageList from './MessageList'
@@ -324,5 +324,32 @@ describe('MessageList', function () {
     // The offline blocking is tested implicitly through the component logic:
     // - MessageList checks isOffline before calling fetchNextPage
     // - useMessages has enabled: !isOffline which prevents fetching when offline
+  })
+
+  test('keeps messages when loading older ones fails', async function () {
+    vi.spyOn(api, 'getInit').mockResolvedValue({
+      data: {
+        settings: { refreshInterval: 60000, inactiveSettings: {} as any },
+        ticker: { id: 1, title: 'Test', description: 'Test', createdAt: '', information: {} as any },
+      },
+    })
+    const getTimelineSpy = vi
+      .spyOn(api, 'getTimeline')
+      .mockResolvedValueOnce({ data: { messages: [{ id: 2, text: 'Newest message', createdAt: '2023-01-01T12:00:00Z', attachments: [] } as any] } })
+      .mockRejectedValueOnce(new Error('Server error'))
+      .mockResolvedValueOnce({ data: { messages: [{ id: 1, text: 'Older message', createdAt: '2023-01-01T11:00:00Z', attachments: [] } as any] } })
+
+    render(<MessageList />, { wrapper: createTestWrapper })
+    await screen.findByText('Newest message')
+
+    act(() => lastIntersectionCallback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver))
+
+    const reload = await screen.findByRole('button', { name: 'Reload' })
+    expect(screen.getByText('Newest message')).toBeInTheDocument()
+
+    fireEvent.click(reload)
+
+    expect(await screen.findByText('Older message')).toBeInTheDocument()
+    expect(getTimelineSpy).toHaveBeenLastCalledWith({ before: 2 })
   })
 })

@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderHook, waitFor } from '@testing-library/react'
 import { createElement, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, MockedFunction, vi } from 'vitest'
-import { WebSocketMessage } from '../../lib/types'
+import { getTimeline, TimelineResponse } from '../../lib/api'
+import { Message, WebSocketMessage } from '../../lib/types'
 import { useMessages } from '../useMessages'
 import { useWebSocket } from '../useWebSocket'
 
@@ -94,16 +95,50 @@ describe('useMessages', () => {
     expect(result.current.error).toBeDefined()
   })
 
-  it('integrates with WebSocket', () => {
+  it('integrates with WebSocket', async () => {
     renderHook(() => useMessages(), {
       wrapper: createWrapper,
     })
 
     // Verify WebSocket hook is called with correct parameters
-    expect(mockUseWebSocket).toHaveBeenCalledWith({
-      enabled: true, // ticker exists
-      onMessage: expect.any(Function),
+    await waitFor(() => {
+      expect(mockUseWebSocket).toHaveBeenLastCalledWith({
+        enabled: true, // ticker exists and messages are loaded
+        onMessage: expect.any(Function),
+        onOpen: expect.any(Function),
+      })
     })
+  })
+
+  it('refetches messages whenever the WebSocket opens', async () => {
+    const { result } = renderHook(() => useMessages(), { wrapper: createWrapper })
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    expect(getTimeline).toHaveBeenCalledTimes(1)
+
+    mockUseWebSocket.mock.lastCall?.[0]?.onOpen?.()
+
+    await waitFor(() => expect(getTimeline).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps live messages that arrive while a request is running', async () => {
+    const { result } = renderHook(() => useMessages(), { wrapper: createWrapper })
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+
+    const outdated = { data: { messages: [...result.current.messages] } }
+    const live = { id: 3, text: 'Live', createdAt: '2023-01-03', attachments: [] } as unknown as Message
+    let respond: (response: TimelineResponse) => void = () => {}
+    vi.mocked(getTimeline)
+      .mockImplementationOnce(() => new Promise(resolve => (respond = resolve)))
+      .mockResolvedValueOnce({ data: { messages: [live, ...outdated.data.messages] } })
+
+    mockUseWebSocket.mock.lastCall?.[0]?.onOpen?.()
+    await waitFor(() => expect(getTimeline).toHaveBeenCalledTimes(2))
+    mockUseWebSocket.mock.lastCall?.[0]?.onMessage?.({ type: 'message_created', tickerId: 1, data: { message: live } })
+    respond(outdated)
+
+    await waitFor(() => expect(getTimeline).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(result.current.isFetching).toBe(false))
+    expect(result.current.messages.map(message => message.id)).toEqual([3, 1, 2])
   })
 
   it('handles WebSocket message_created', async () => {

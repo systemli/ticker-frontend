@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, vi } from 'vitest'
 import { TickerProvider } from './components/TickerContext'
 import * as api from './lib/api'
@@ -108,5 +108,24 @@ describe('Ticker', function () {
     expect(screen.getByText('Loading')).toBeInTheDocument()
 
     expect(await screen.findByText("We don't have any messages at the moment.")).toBeInTheDocument()
+  })
+
+  test('refreshes a restored ticker and keeps it when the request fails', async function () {
+    const getInitSpy = vi.spyOn(api, 'getInit').mockClear().mockRejectedValue(new Error('The server responses with an error: Internal Server Error (500)'))
+    vi.spyOn(api, 'getTimeline').mockResolvedValue({ data: { messages: [] } })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    queryClient.setQueryData(['init'], { data: { settings: initSettings, ticker } })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TickerProvider>
+          <Ticker />
+        </TickerProvider>
+      </QueryClientProvider>
+    )
+
+    await waitFor(() => expect(queryClient.getQueryState(['init'])?.status).toBe('error'))
+    expect(getInitSpy).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByText('Ticker Title').length).toBeGreaterThan(0)
   })
 })

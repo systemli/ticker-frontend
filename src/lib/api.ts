@@ -33,7 +33,13 @@ async function get<T>(path: string): Promise<T> {
     throw new Error(`The server responses with an error: ${response.statusText} (${response.status})`)
   }
 
-  return response.json().catch(() => ({}))
+  // The API reports some errors, like an unknown ticker, with status code 200
+  const body = await response.json()
+  if (body?.status === 'error') {
+    throw new Error(body.error?.message || 'Unknown error')
+  }
+
+  return body
 }
 
 export async function getInit(): Promise<InitResponse> {

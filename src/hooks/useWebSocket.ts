@@ -1,158 +1,116 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { ApiUrl } from '../lib/api'
 import { WebSocketMessage } from '../lib/types'
 
 type UseWebSocketOptions = {
   onMessage?: (message: WebSocketMessage) => void
   onOpen?: () => void
-  onClose?: () => void
-  onError?: (error: Event) => void
   enabled?: boolean
 }
 
-export const useWebSocket = ({ onMessage, onOpen, onClose, onError, enabled = true }: UseWebSocketOptions = {}) => {
-  const socketRef = useRef<WebSocket | null>(null)
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined)
-  const reconnectAttemptsRef = useRef(0)
-  const enabledRef = useRef(enabled)
-  const connectRef = useRef<() => void>(() => {})
+// React StrictMode mounts effects twice, the delay avoids a connection that is closed right away
+const CONNECT_DELAY_MS = 50
+const BASE_RECONNECT_DELAY_MS = 5 * 1000
+const MAX_RECONNECT_DELAY_MS = 30 * 1000
+const STABLE_CONNECTION_MS = 10 * 1000
 
-  // Keep enabled ref in sync
+function webSocketUrl(): string {
+  if (ApiUrl.startsWith('/')) {
+    const { protocol, host } = globalThis.location
+    return `${protocol === 'https:' ? 'wss:' : 'ws:'}//${host}${ApiUrl}/ws`
+  }
+
+  if (!/^https?:\/\//.test(ApiUrl)) {
+    throw new Error('Invalid API URL: must start with http:// or https://')
+  }
+
+  return `${ApiUrl.replace(/^http/, 'ws')}/ws`
+}
+
+// The random delay keeps clients from reconnecting all at once after a server restart
+function reconnectDelay(attempt: number): number {
+  return Math.random() * Math.min(BASE_RECONNECT_DELAY_MS * 2 ** attempt, MAX_RECONNECT_DELAY_MS)
+}
+
+export const useWebSocket = ({ onMessage, onOpen, enabled = true }: UseWebSocketOptions = {}) => {
+  // Callbacks change on every render, which must not reopen the connection
+  const callbacksRef = useRef({ onMessage, onOpen })
   useEffect(() => {
-    enabledRef.current = enabled
-  }, [enabled])
+    callbacksRef.current = { onMessage, onOpen }
+  })
 
-  const maxReconnectAttempts = 5
-  const baseReconnectDelay = 1000
+  useEffect(() => {
+    if (!enabled) return
 
-  const connect = useCallback(() => {
-    // Use ref to check current enabled state (prevents React StrictMode issues)
-    if (!enabledRef.current) return
+    let socket: WebSocket | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let attempts = 0
+    let openedAt = 0
 
-    // Prevent multiple connections - only check if already connected or connecting
-    if (socketRef.current && (socketRef.current.readyState === WebSocket.CONNECTING || socketRef.current.readyState === WebSocket.OPEN)) {
-      return
+    const scheduleConnect = (delay: number) => {
+      clearTimeout(timer)
+      timer = setTimeout(connect, delay)
     }
 
-    try {
-      // Convert HTTP(S) URL to WS(S) URL
-      let wsUrl: string
-      if (ApiUrl === '/api') {
-        const loc = window.location
-        wsUrl = (loc.protocol === 'https:' ? 'wss://' : 'ws://') + loc.host + '/api/ws'
-      } else if (ApiUrl?.startsWith('https://')) {
-        wsUrl = ApiUrl.replace('https://', 'wss://') + '/ws'
-      } else if (ApiUrl?.startsWith('http://')) {
-        wsUrl = ApiUrl.replace('http://', 'ws://') + '/ws'
-      } else {
-        throw new Error('Invalid API URL: must start with http:// or https://')
+    const connect = () => {
+      clearTimeout(timer)
+      if (socket) return
+
+      let current: WebSocket
+      try {
+        current = new WebSocket(webSocketUrl())
+      } catch (error) {
+        console.error('Failed to create WebSocket connection:', error)
+        return
+      }
+      socket = current
+
+      current.onopen = () => {
+        openedAt = Date.now()
+        callbacksRef.current.onOpen?.()
       }
 
-      socketRef.current = new WebSocket(wsUrl)
-
-      socketRef.current.onopen = () => {
-        reconnectAttemptsRef.current = 0
-        onOpen?.()
-      }
-
-      socketRef.current.onmessage = event => {
+      current.onmessage = event => {
         try {
-          const message: WebSocketMessage = JSON.parse(event.data)
-          onMessage?.(message)
+          callbacksRef.current.onMessage?.(JSON.parse(event.data) as WebSocketMessage)
         } catch (error) {
           console.error('Failed to parse WebSocket message:', error)
         }
       }
 
-      socketRef.current.onclose = event => {
-        onClose?.()
-
-        // Only reconnect if it's not a normal closure (1000) or server shutdown (1001)
-        if (event.code === 1000 || event.code === 1001) {
-          return
+      current.onclose = () => {
+        socket = null
+        if (openedAt > 0 && Date.now() - openedAt > STABLE_CONNECTION_MS) {
+          attempts = 0
         }
-
-        // Don't reconnect if component is being unmounted (disabled)
-        if (!enabledRef.current) {
-          return
-        }
-
-        // Attempt reconnect with exponential backoff
-        if (reconnectAttemptsRef.current >= maxReconnectAttempts) {
-          console.warn('Max reconnection attempts reached')
-          return
-        }
-
-        const delay = baseReconnectDelay * Math.pow(2, reconnectAttemptsRef.current)
-        reconnectAttemptsRef.current += 1
-
-        reconnectTimeoutRef.current = setTimeout(() => {
-          connectRef.current()
-        }, delay)
+        openedAt = 0
+        scheduleConnect(reconnectDelay(attempts))
+        attempts += 1
       }
-
-      socketRef.current.onerror = error => {
-        onError?.(error)
-      }
-    } catch (error) {
-      console.error('Failed to create WebSocket connection:', error)
-      // Attempt reconnect with exponential backoff
-      if (reconnectAttemptsRef.current >= maxReconnectAttempts) {
-        return
-      }
-
-      const delay = baseReconnectDelay * Math.pow(2, reconnectAttemptsRef.current)
-      reconnectAttemptsRef.current += 1
-
-      reconnectTimeoutRef.current = setTimeout(() => {
-        connectRef.current()
-      }, delay)
-    }
-  }, [onMessage, onOpen, onClose, onError])
-
-  // Keep connect ref in sync for scheduled reconnects
-  useEffect(() => {
-    connectRef.current = connect
-  }, [connect])
-
-  const disconnect = () => {
-    if (reconnectTimeoutRef.current) {
-      clearTimeout(reconnectTimeoutRef.current)
     }
 
-    if (socketRef.current) {
-      socketRef.current.close()
-      socketRef.current = null
-    }
-  }
-
-  useEffect(() => {
-    // Add a small delay to prevent React StrictMode issues while using ref-based protection.
-    // React StrictMode may invoke effects multiple times during development, and this delay ensures
-    // that the WebSocket connection logic does not conflict with React's lifecycle behavior.
-    // Use the strictModeDelay option to handle React StrictMode behavior.
-    // The default value of 50ms was chosen as a reasonable delay to prevent conflicts
-    // with React's lifecycle behavior during development. Adjust this value if needed.
-    const STRICT_MODE_DELAY_MS = 50
-    let timeoutId: NodeJS.Timeout | undefined
-    if (enabled) {
-      timeoutId = setTimeout(() => {
+    // Phones suspend timers and connections in the background
+    const handleWakeUp = () => {
+      if (document.visibilityState === 'visible') {
         connect()
-      }, STRICT_MODE_DELAY_MS)
-    } else {
-      disconnect()
+      }
     }
+
+    scheduleConnect(CONNECT_DELAY_MS)
+    globalThis.addEventListener('online', handleWakeUp)
+    document.addEventListener('visibilitychange', handleWakeUp)
 
     return () => {
-      if (timeoutId) {
-        clearTimeout(timeoutId)
-      }
-      disconnect()
-    }
-  }, [enabled, connect])
+      clearTimeout(timer)
+      globalThis.removeEventListener('online', handleWakeUp)
+      document.removeEventListener('visibilitychange', handleWakeUp)
 
-  return {
-    disconnect,
-    reconnect: connect,
-  }
+      if (socket) {
+        socket.onopen = null
+        socket.onmessage = null
+        socket.onclose = null
+        socket.close()
+      }
+    }
+  }, [enabled])
 }
