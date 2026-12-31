@@ -25,7 +25,7 @@ const persister = createAsyncStoragePersister({
 
 // Register service worker (production only)
 if ('serviceWorker' in navigator && import.meta.env.MODE === 'production') {
-  navigator.serviceWorker.register('/service-worker.js', { type: 'classic' })
+  void navigator.serviceWorker.register('/service-worker.js', { type: 'classic' })
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

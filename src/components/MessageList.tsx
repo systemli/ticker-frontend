@@ -17,7 +17,7 @@ const MessageList: FC = () => {
     (entries: IntersectionObserverEntry[]) => {
       // Loading older messages would cancel a running refetch of the newest ones
       if (entries[0].isIntersecting && hasNextPage && !isFetching && !isFetchNextPageError && !isOffline) {
-        fetchNextPage()
+        void fetchNextPage()
       }
     },
     [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, isOffline]

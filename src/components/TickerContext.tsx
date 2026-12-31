@@ -29,7 +29,7 @@ export function TickerProvider({ children }: Readonly<{ children: ReactNode }>):
     const handleOnline = () => {
       setBrowserOffline(false)
       // Refetch init data when coming back online
-      queryClient.refetchQueries({ queryKey: ['init'] })
+      void queryClient.refetchQueries({ queryKey: ['init'] })
     }
     const handleOffline = () => setBrowserOffline(true)
 
