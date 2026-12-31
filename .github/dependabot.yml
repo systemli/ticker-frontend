@@ -39,6 +39,8 @@ updates:
           - '@tailwindcss/vite'
           - '@types/react'
           - 'dayjs'
+          - 'i18next'
+          - 'i18next-*'
           - 'linkify-react'
           - 'linkifyjs'
           - 'react'
